@@ -541,7 +541,7 @@ function rate(x,grade){
 /* ================= 六、语音：只用预生成的神经语音 ================= */
 /* 构建号：用来确认浏览器里跑的是不是最新这一份页面。
    旧页面被浏览器缓存住时，界面看着差不多，但声音还是老代码里的系统语音。 */
-const BUILD="v1.5 · 2026-12-13";
+const BUILD="v1.6 · 2026-12-13";
 /* 离线音频缓存名，必须和 sw.js 里的 AUDIO 完全一致 */
 const AUDIO_CACHE="siyi-audio-v5";
 let AUD=null,AUDINFO=null;
@@ -603,7 +603,7 @@ function speak(text,rate){ playAudioOrTTS(text,rate) }
 function audioCheck(){
   const box=document.getElementById("acheck");
   if(!box)return;
-  const w="stand",src="sounds/"+w+"__aria.mp3";
+  const w="exist",src="sounds/"+w+"__aria.mp3";
   let abs=src;try{abs=new URL(src,location.href).href}catch(e){}
   box.innerHTML="自检中：正在请求 <code>"+abs+"</code> …";
   stopAudio();
@@ -1478,7 +1478,7 @@ function viewSettings(){
     <h3 style="margin-top:0">语音</h3>
     <div class="kv"><span>本页构建</span><span>${BUILD}</span></div>
     <p class="muted" style="margin:6px 0">这一版只播 sounds/ 里的神经语音 mp3，代码里没有任何系统语音调用。听不到、或者听着像机器音，先点下面第一个按钮：它会告诉你页面实际请求的是哪个文件、有没有解码成功。</p>
-    <button class="btn sm" onclick="audioCheck()">语音自检（播 stand）</button>
+    <button class="btn sm" onclick="audioCheck()">语音自检（播 exist）</button>
     <button class="btn sm" onclick="hardRefresh()">强制刷新到最新版</button>
     <div class="tiny" id="acheck" style="margin-top:8px"></div>
   </div>
