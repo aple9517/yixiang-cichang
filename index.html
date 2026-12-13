@@ -449,7 +449,7 @@ const dayNum=d=>Math.floor(new Date(d+"T00:00:00").getTime()/86400000);
 const addDays=n=>{const d=new Date();d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)};
 const DEFAULT_DB={
   settings:{examDate:"2027-06-12",newPerDay:10,reviewCap:40,remindAt:"20:30",remindOn:true},
-  words:{},imports:null,listens:[],notes:{},cls:{},guess:{}
+  words:{},imports:null,listens:[],notes:{},cls:{},guess:{},spell:{}
 };
 let DB=(function(){
   try{const raw=localStorage.getItem(KEY);if(!raw)return JSON.parse(JSON.stringify(DEFAULT_DB));
@@ -541,7 +541,7 @@ function rate(x,grade){
 /* ================= 六、语音：只用预生成的神经语音 ================= */
 /* 构建号：用来确认浏览器里跑的是不是最新这一份页面。
    旧页面被浏览器缓存住时，界面看着差不多，但声音还是老代码里的系统语音。 */
-const BUILD="v1.6 · 2026-12-13";
+const BUILD="v1.7 · 2026-12-13";
 /* 离线音频缓存名，必须和 sw.js 里的 AUDIO 完全一致 */
 const AUDIO_CACHE="siyi-audio-v5";
 let AUD=null,AUDINFO=null;
@@ -983,9 +983,13 @@ function lreveal(){
 }
 function lnext(g){
   if(g)rate(lcur(),g);
-  LEARN.idx++;LEARN.phase="word";render();
+  LEARN.idx++;LEARN.phase="word";
+  LEARN.done=(LEARN.done||0)+1;
+  if(maybeSpell(LEARN,"learn"))return;
+  render();
 }
 function viewLearn(){
+  if(SPELL)return viewSpell();
   if(!LEARN)return "<p>学习会话已结束。</p>";
   if(LEARN.idx>=LEARN.queue.length)return `<div class="card center">
     <div class="eyebrow">这一轮学完</div>
@@ -1077,6 +1081,7 @@ function startGroup(gid){
 function cur(){return SESSION?SESSION.queue[SESSION.idx]:null}
 function autoplay(){const c=cur();if(c)setTimeout(()=>speak(c.w,0.9),280)}
 function viewSession(){
+  if(SPELL)return viewSpell();
   if(!SESSION)return "<p>会话已结束。</p>";
   if(SESSION.idx>=SESSION.queue.length)return sessionDone();
   const c=cur();const g=GROUPS.find(x=>x.id===c.gid);
@@ -1122,7 +1127,12 @@ function viewSession(){
   </div>`;
 }
 function setPhase(p){SESSION.phase=p;render();if(p==="meaning")setTimeout(()=>speak(cur().w,0.9),220)}
-function grade(g){rate(cur(),g);SESSION.idx++;SESSION.phase="listen";render();autoplay()}
+function grade(g){
+  rate(cur(),g);SESSION.idx++;SESSION.phase="listen";
+  SESSION.done=(SESSION.done||0)+1;
+  if(maybeSpell(SESSION,"session"))return;
+  render();autoplay();
+}
 function sessionDone(){
   const n=SESSION.queue.length;
   return `<div class="card center">
@@ -1131,6 +1141,124 @@ function sessionDone(){
     <p class="muted">它们会在 1 天后回来，然后 2、4、7、15、30、60 天。今天先到这，剩下的交给睡眠。</p>
     <button class="btn primary" onclick="go('today')">回今日</button>
     <button class="btn" onclick="go('listening')">接着练听力</button>
+  </div>`;
+}
+
+/* ================= 十二·五、拼写训练 =================
+   每学完 / 复习完 10 个词，自动开口拼写环节，可以跳过。
+   三条设计约束：
+   1. 只给中文释义 + 音标。音标可点（听发音回忆拼写），不给首字母、不给挖空。
+   2. 拼错不算「忘了」：不动复习等级，只把这个词提前到明天再来一次。
+      拼错就被打回 L1 会让刚学的词反复重置，反而学不动。
+   3. 拼对也不额外加等级，只记统计，避免和复习调度重复计分。
+*/
+let SPELL=null;
+function escH(s){
+  return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function spellSrc(){return SPELL?(SPELL.from==="learn"?LEARN:SESSION):null}
+function spellStat(c,ok){
+  DB.spell=DB.spell||{};
+  const s=DB.spell[c.w]||{ok:0,bad:0,last:""};
+  if(ok)s.ok++;else s.bad++;
+  s.last=todayStr();DB.spell[c.w]=s;save();
+}
+function spellBad(c){
+  const r=DB.words[keyOf(c)];
+  if(r){const t=addDays(1);if(dayNum(r.due)>dayNum(t))r.due=t;save()}
+}
+function spellStart(cards,from){
+  if(!cards||!cards.length)return;
+  SPELL={queue:cards.slice(),idx:0,phase:"ask",buf:"",from:from,right:0,wrong:0,last:null};
+  render();
+  setTimeout(function(){const el=document.getElementById("spin");if(el)el.focus()},150);
+}
+function spellSubmit(){
+  const el=document.getElementById("spin");
+  if(!el)return;
+  const v=el.value;
+  if(!v.trim()){el.focus();return}
+  SPELL.buf=v;spellCheck();
+}
+function spellCheck(){
+  const c=SPELL.queue[SPELL.idx];
+  const ok=String(SPELL.buf||"").trim().toLowerCase()===String(c.w).toLowerCase();
+  SPELL.last=ok;spellStat(c,ok);
+  if(ok)SPELL.right++;else{SPELL.wrong++;spellBad(c)}
+  SPELL.phase=ok?"right":"wrong";
+  render();
+  setTimeout(function(){const el=document.getElementById("spin2");if(el)el.focus()},150);
+}
+function spellNext(){
+  SPELL.idx++;SPELL.phase="ask";SPELL.buf="";
+  if(SPELL.idx>=SPELL.queue.length){spellEnd(false);return}
+  render();
+  setTimeout(function(){const el=document.getElementById("spin");if(el)el.focus()},150);
+}
+function spellEnd(skipped){
+  const src=spellSrc();
+  if(src)src.done=0;
+  const a=SPELL?SPELL.right:0,b=SPELL?SPELL.wrong:0;
+  SPELL=null;
+  if(skipped&&a+b>0)showToast("拼写这轮先记下","拼对 "+a+" · 拼错 "+b);
+  render();
+}
+/* 学完/复习完满 10 个词就开拼写；会话结束时剩下的几个也拼一遍 */
+function maybeSpell(src,from){
+  const done=src.done||0;
+  if(!(done>=10||(src.idx>=src.queue.length&&done>0)))return false;
+  const n=Math.min(done,src.idx);
+  spellStart(src.queue.slice(src.idx-n,src.idx),from);
+  return true;
+}
+function viewSpell(){
+  const total=SPELL.queue.length;
+  if(SPELL.idx>=total)return "";
+  const c=SPELL.queue[SPELL.idx];
+  const ipa=c.ipa||(IPAMAP[String(c.w).toLowerCase()]||"");
+  const head=`<div class="prog"><i style="width:${Math.round(SPELL.idx/total*100)}%"></i></div>
+    <div class="tiny" style="margin-bottom:8px">${SPELL.idx+1} / ${total} · 拼写训练</div>`;
+  if(SPELL.phase==="ask"){
+    return head+`<div class="card">
+      <div class="eyebrow" style="margin:0 0 6px">看意思，把它拼出来</div>
+      <div class="defen" style="font-size:16px">${c.zh||c.en||"（无释义）"}</div>
+      <div style="margin:16px 0 4px;cursor:pointer" onclick="speak('${c.w}',0.9)">
+        <span class="ipa" style="font-size:17px">${ipaHTML(ipa)}</span>
+        <div class="tiny" style="margin-top:4px">👆 忘了怎么拼就点音标听一遍</div>
+      </div>
+      <input id="spin" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"
+        placeholder="在这里拼出来" onkeydown="if(event.key==='Enter')spellSubmit()">
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" onclick="spellSubmit()">确认</button>
+        <button class="btn" onclick="speak('${c.w}',0.9)">再听一次</button>
+      </div>
+      <div class="tiny" style="margin-top:10px">共 <b>${String(c.w).length}</b> 个字母。${SPELL.from==="learn"?"刚学完，拼不出来很正常。":"到期的词，拼不出来说明形没记牢。"}</div>
+      <button class="btn ghost sm" style="margin-top:14px" onclick="spellEnd(true)">跳过这一轮</button>
+    </div>`;
+  }
+  if(SPELL.phase==="right"){
+    return head+`<div class="card">
+      <div class="eyebrow" style="margin:0 0 6px;color:var(--ok)">✓ 拼对了</div>
+      <div class="word">${c.w}<span class="ipa">${ipaHTML(ipa)}</span></div>
+      <div class="muted" style="margin-top:4px">${c.zh||""}</div>
+      <button class="spk" onclick="speak('${c.w}',0.9)">▶ 听一遍</button>
+      <button class="btn primary" style="margin-top:16px" onclick="spellNext()">下一个</button>
+      <div class="tiny" style="margin-top:10px">这一轮：拼对 ${SPELL.right} · 拼错 ${SPELL.wrong}</div>
+    </div>`;
+  }
+  return head+`<div class="card">
+    <div class="eyebrow" style="margin:0 0 6px;color:var(--accent)">✗ 差一点</div>
+    <div class="tiny">你打的是</div>
+    <div style="font-family:Georgia,serif;font-size:17px;color:var(--accent);text-decoration:line-through">${escH(SPELL.buf)}</div>
+    <div class="tiny" style="margin-top:12px">正确的是</div>
+    <div class="word">${c.w}<span class="ipa">${ipaHTML(ipa)}</span></div>
+    <div class="muted" style="margin-top:4px">${c.zh||""}</div>
+    <button class="spk" onclick="speak('${c.w}',0.9)">▶ 听一遍</button>
+    <label style="margin-top:14px">照着打一遍，手也要记住</label>
+    <input id="spin2" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"
+      placeholder="再拼一次" onkeydown="if(event.key==='Enter')spellNext()">
+    <button class="btn primary" style="margin-top:12px" onclick="spellNext()">下一个</button>
+    <div class="tiny" style="margin-top:10px">这个词已经记上，明天会再来一次。</div>
   </div>`;
 }
 
