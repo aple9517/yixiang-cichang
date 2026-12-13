@@ -541,7 +541,7 @@ function rate(x,grade){
 /* ================= 六、语音：只用预生成的神经语音 ================= */
 /* 构建号：用来确认浏览器里跑的是不是最新这一份页面。
    旧页面被浏览器缓存住时，界面看着差不多，但声音还是老代码里的系统语音。 */
-const BUILD="v1.7 · 2026-12-13";
+const BUILD="v1.8 · 2026-12-13";
 /* 离线音频缓存名，必须和 sw.js 里的 AUDIO 完全一致 */
 const AUDIO_CACHE="siyi-audio-v5";
 let AUD=null,AUDINFO=null;
@@ -1211,6 +1211,129 @@ function maybeSpell(src,from){
   spellStart(src.queue.slice(src.idx-n,src.idx),from);
   return true;
 }
+/* ================= 词素切分：拼写训练的辅助 =================
+   策略是保守的：只在"前缀+词根+后缀"三段都对得上时才切，切不出就原样显示。
+   目标是让学习者按块记拼写（con+ven+tion），而不是按字母背。*/
+/* 词素切分原型：前缀 + 词根 + 后缀，保守策略（不确定就不切） */
+const PREFIX = ("contra counter circum inter trans under super extra intro micro macro multi over semi post anti auto fore hyper para mono tele vice with down " +
+  "pre pro per suc suf sug sum sub sus sup syn sym com con cor col dis dif ex ef em en in im il ir re ob oc op de di ab ad ac af ag al an ap ar as at be bi co e se un up tri uni non mis out sur").split(" ");
+
+const SUFFIX = ("ation ition ution ionary sion tion ment ness ance ence ancy ency ility ity acity ety ous ious eous able ible ful less ive ative al ial ic ical ify ise ize ism ist er or ar ary ory ure age ship hood ward wise ly ant ent ate ee eer ery ing ed ue ient ience ually e").split(" ");
+
+const ROOT = {
+  "vent":"来","ven":"来","ced":"走","cess":"走","gress":"步","it":"去",
+  "spect":"看","vis":"看","vid":"看","port":"带","fer":"带","dict":"说",
+  "duc":"引","duct":"引","mit":"送","miss":"送","pos":"放","pon":"放",
+  "tract":"拉","vert":"转","vers":"转","cap":"取","cept":"取","ceiv":"取","cip":"取",
+  "struct":"建","form":"形","fac":"做","fect":"做","fic":"做","ject":"投",
+  "scrib":"写","script":"写","log":"说","graph":"写","phon":"声",
+  "bio":"生","chron":"时","geo":"地","tele":"远","cred":"信","grat":"谢",
+  "medi":"中","memor":"记","mort":"死","nat":"生","nom":"名","part":"部分",
+  "ped":"脚","pel":"推","puls":"推","pend":"挂","pens":"挂","plic":"折",
+  "popul":"民","prim":"首","prob":"试","prov":"试","quant":"量","rect":"直","reg":"治",
+  "rupt":"破","sci":"知","sect":"切","sens":"感","sent":"感","sequ":"跟","serv":"服",
+  "simil":"似","sol":"独","son":"声","spir":"呼吸","sta":"站","stat":"站","stit":"站",
+  "tain":"握","ten":"握","tin":"握","tempor":"时","tend":"伸","tens":"伸","termin":"界",
+  "terr":"地","test":"证","text":"织","therm":"热","tort":"扭","trib":"给","turb":"扰",
+  "urb":"城","vac":"空","vad":"走","vas":"走","val":"强","ver":"真","via":"路",
+  "vinc":"胜","viv":"生","voc":"叫","volv":"滚","cred":"信","mand":"命令","man":"手",
+  "manu":"手","mot":"动","mov":"动","nov":"新","oper":"做","opt":"选","orig":"源",
+  "pact":"紧","par":"平","pass":"过","path":"情","pet":"求","phil":"爱","pict":"画",
+  "polit":"政","press":"压","prehend":"抓","pris":"抓","priv":"私","put":"算",
+  "radi":"光","rog":"问","sacr":"圣","sat":"足","scend":"升","scop":"看","secut":"跟",
+  "sist":"站","soci":"社","soph":"智","sort":"类","spond":"应","string":"紧",
+  "stru":"建","sum":"取","tact":"触","tang":"触","tempt":"试","tent":"伸","tort":"扭",
+  "uni":"一","uti":"用","var":"变","ven":"来","verb":"词","vert":"转","vict":"胜",
+  "vig":"活","viol":"力","vir":"男","vis":"看","vit":"活","voc":"叫","vol":"愿",
+  "volunt":"愿","war":"警","zo":"动",
+  "ist":"站","ceed":"走","dic":"说","capt":"取","cap":"取","main":"手","pect":"看","band":"绑","bat":"打","bel":"战","cid":"切","cise":"切","dict":"说",
+  "solu":"松","solv":"松","loc":"地方","clar":"明","clin":"倾","clud":"关","clus":"关",
+  "cogn":"知","corp":"身","cours":"跑","cre":"增","cult":"耕","cur":"跑","dem":"民",
+  "dens":"密","dign":"值","doc":"教","domin":"主","don":"给","dorm":"睡","equ":"平",
+  "ess":"存","estim":"估","eth":"俗","fid":"信","fin":"界","firm":"固","flect":"弯",
+  "flu":"流","fort":"强","frag":"碎","fund":"底","gen":"生","grad":"步","habit":"住",
+  "her":"粘","hon":"荣","hor":"怕","host":"客","ident":"同","insul":"岛","integr":"整",
+  "junct":"接","jur":"法","labor":"劳","lect":"选","leg":"法","lev":"轻","liber":"自",
+  "lig":"选","liter":"字","long":"长","lud":"玩","lumin":"光","magn":"大","mal":"坏",
+  "mater":"母","matur":"熟","migr":"迁","min":"小","mod":"样","mon":"告","norm":"规",
+  "nutri":"养","ord":"序","pac":"平","pand":"展","pati":"忍","patr":"父","pau":"少",
+  "pen":"罚","pict":"画","plen":"满","plur":"多","pot":"能","preci":"价","pred":"掠",
+  "pu":"净","punct":"点","quir":"求","quisit":"求","rat":"算","rid":"笑","riv":"河",
+  "sanct":"圣","satur":"饱","scal":"梯","scien":"知","sculp":"刻","sec":"切",
+  "sen":"老","sequ":"跟","sert":"插","sign":"标","simil":"似","sist":"站","sit":"坐",
+  "soci":"社","solid":"固","solv":"松","son":"声","sorb":"吸","spect":"看","sper":"望",
+  "spond":"应","stabil":"稳","statu":"立","stell":"星","stimul":"刺","strain":"紧",
+  "strict":"紧","stru":"建","stud":"勤","suad":"劝","sum":"取","summ":"顶","surg":"起",
+  "tact":"触","tard":"慢","techn":"技","teg":"盖","temper":"调","tempt":"试",
+  "tend":"伸","tenu":"薄","termin":"界","terr":"地","test":"证","text":"织",
+  "the":"神","therap":"疗","therm":"热","toler":"忍","ton":"音","tort":"扭",
+  "tour":"转","tract":"拉","trad":"交","trem":"抖","trib":"给","trud":"推","turb":"扰",
+  "umbr":"影","und":"波","urb":"城","us":"用","uti":"用","vac":"空","vad":"走",
+  "vag":"游","val":"强","vap":"汽","vari":"变","vas":"走","veget":"活","vel":"幕",
+  "ven":"来","vent":"来","verb":"词","verd":"绿","verg":"倾","vers":"转","vert":"转",
+  "vest":"衣","vi":"路","via":"路","vict":"胜","vid":"看","vig":"活","vinc":"胜",
+  "viol":"力","vir":"男","vis":"看","vit":"活","viv":"生","voc":"叫","vol":"愿",
+  "volv":"滚","vor":"吃","vulg":"众"
+
+};
+
+const BAD = new Set(["evening","morning","nothing","something","anything","everything","during","being","having","doing","other","under","number","member","water","after","never","ever","every","very","many","only","also","because","before","between","both","but","can","could","shall","should","would","will","have","has","had","does","did","done","from","into","onto","upon","within","without","through","though","thought","throughout","cover","college","unite","palace","engine","machine","colleague","league","tongue"]);
+
+function morphSplit(word){
+  const w = String(word||"").toLowerCase().replace(/[^a-z]/g,"");
+  if(w.length < 5) return null;
+  if(BAD.has(w)) return null;
+  const ps = PREFIX.filter(p => w.startsWith(p) && p.length >= 1).sort((a,b)=>b.length-a.length);
+  const ss = SUFFIX.filter(s => w.endsWith(s)).sort((a,b)=>b.length-a.length);
+  const tryOne = (p, s) => {
+    if(s === "e" && !p) return null;
+    const mid = w.slice(p ? p.length : 0, s ? w.length - s.length : w.length);
+    if(!mid || mid.length < 2) return null;
+    if(!ROOT[mid]) return null;
+    const parts = [];
+    if(p) parts.push({t:p, k:"pre"});
+    parts.push({t:mid, k:"root", g:ROOT[mid]});
+    if(s) parts.push({t:s, k:"suf"});
+    return parts;
+  };
+  let best = null;
+  for(const p of [""].concat(ps)){
+    for(const s of [""].concat(ss)){
+      if(!p && !s) continue;
+      const r = tryOne(p,s);
+      if(!r) continue;
+      // 打分：前缀越长越好、后缀越长越好、中间越短越好（中间通常是词根）
+      const score = (p?p.length:0)*3 + (s?s.length:0)*2 + mid_len_bonus(r);
+      if(!best || score > best.score) best = {parts:r, score};
+    }
+  }
+  if(!best) return null;
+  // 只接受 2 段及以上，且词根字母数 >= 2
+  if(best.parts.length < 2) return null;
+  const rootLen = best.parts.find(x=>x.k==="root").t.length;
+  if(rootLen < 2) return null;
+  // 拼接必须还原原词
+  if(best.parts.map(x=>x.t).join("") !== w) return null;
+  return best.parts;
+}
+function mid_len_bonus(parts){
+  const r = parts.find(x=>x.k==="root");
+  return r ? Math.max(0, 6 - r.t.length) : 0;
+}
+
+function morphHTML(w){
+  const parts=morphSplit(w);
+  if(!parts)return "";
+  const sep=' <span style="color:var(--line)">+</span> ';
+  const body=parts.map(function(p){
+    return p.k==="root"
+      ? '<b style="color:var(--accent)">'+p.t+'</b>'
+      : '<span style="color:var(--sub)">'+p.t+'</span>';
+  }).join(sep);
+  return '<div style="margin:10px 0 0;font-family:var(--font-mono),monospace;font-size:15px;letter-spacing:.5px">'+body+'</div>'
+    +'<div class="tiny" style="margin-top:3px">按块记，比按字母背稳</div>';
+}
+
 function viewSpell(){
   const total=SPELL.queue.length;
   if(SPELL.idx>=total)return "";
@@ -1241,6 +1364,7 @@ function viewSpell(){
       <div class="eyebrow" style="margin:0 0 6px;color:var(--ok)">✓ 拼对了</div>
       <div class="word">${c.w}<span class="ipa">${ipaHTML(ipa)}</span></div>
       <div class="muted" style="margin-top:4px">${c.zh||""}</div>
+      ${morphHTML(c.w)}
       <button class="spk" onclick="speak('${c.w}',0.9)">▶ 听一遍</button>
       <button class="btn primary" style="margin-top:16px" onclick="spellNext()">下一个</button>
       <div class="tiny" style="margin-top:10px">这一轮：拼对 ${SPELL.right} · 拼错 ${SPELL.wrong}</div>
@@ -1253,6 +1377,7 @@ function viewSpell(){
     <div class="tiny" style="margin-top:12px">正确的是</div>
     <div class="word">${c.w}<span class="ipa">${ipaHTML(ipa)}</span></div>
     <div class="muted" style="margin-top:4px">${c.zh||""}</div>
+    ${morphHTML(c.w)}
     <button class="spk" onclick="speak('${c.w}',0.9)">▶ 听一遍</button>
     <label style="margin-top:14px">照着打一遍，手也要记住</label>
     <input id="spin2" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"
