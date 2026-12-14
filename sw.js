@@ -3,9 +3,10 @@
    音频 mp3：缓存优先（听过的句子离线也能播，没听过的联网时自动存下来）
    注意：改了页面或换了音频，一定要把下面两个版本号 +1，
         否则旧文件会一直留在缓存里，听上去就像“没更新”。 */
-const VER = "v5";
-const APP = "siyi-app-" + VER;
-const AUDIO = "siyi-audio-" + VER;
+/* 外壳版本可以单独升；音频缓存名必须与 index.html 的 AUDIO_CACHE 保持一致，
+   不要跟着外壳一起改，否则用户已经下好的 46MB 音频会被整批清掉。 */
+const APP = "siyi-app-v6";
+const AUDIO = "siyi-audio-v5";
 const CORE = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-180.png"];
 
 self.addEventListener("install", (e) => {
