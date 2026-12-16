@@ -468,7 +468,7 @@ const dayNum=d=>Math.floor(new Date(d+"T00:00:00").getTime()/86400000);
 const addDays=n=>{const d=new Date();d.setDate(d.getDate()+n);return dateStr(d)};
 const DEFAULT_DB={
   settings:{examDate:"2027-06-12",newPerDay:10,reviewCap:40,remindAt:"20:30",remindOn:true,voice:"aria"},
-  words:{},imports:null,listens:[],notes:{},cls:{},guess:{},spell:{}
+  words:{},imports:null,listens:[],notes:{},cls:{},guess:{},spell:{},spellPend:[]
 };
 let DB=(function(){
   try{const raw=localStorage.getItem(KEY);if(!raw)return JSON.parse(JSON.stringify(DEFAULT_DB));
@@ -568,7 +568,7 @@ function rate(x,grade){
 /* ================= 六、语音：只用预生成的神经语音 ================= */
 /* 构建号：用来确认浏览器里跑的是不是最新这一份页面。
    旧页面被浏览器缓存住时，界面看着差不多，但声音还是老代码里的系统语音。 */
-const BUILD="v2.0 · 2026-12-14";
+const BUILD="v2.0.1 · 2026-12-16";
 /* 离线音频缓存名，必须和 sw.js 里的 AUDIO 完全一致 */
 const AUDIO_CACHE="siyi-audio-v5";
 let AUD=null,AUDINFO=null;
@@ -1107,9 +1107,11 @@ function lreveal(){
   save();LEARN.phase="reveal";render();
 }
 function lnext(g){
-  if(g)rate(lcur(),g);
+  const c=lcur();
+  if(g)rate(c,g);
   LEARN.idx++;LEARN.phase="word";
   LEARN.done=(LEARN.done||0)+1;
+  pendAdd(c);
   if(maybeSpell(LEARN,"learn"))return;
   renderTop();
 }
@@ -1255,8 +1257,10 @@ function viewSession(){
 }
 function setPhase(p){SESSION.phase=p;renderTop();if(p==="meaning")setTimeout(()=>speak(cur().w,0.9),220)}
 function grade(g){
-  rate(cur(),g);SESSION.idx++;SESSION.phase="listen";
+  const c=cur();
+  rate(c,g);SESSION.idx++;SESSION.phase="listen";
   SESSION.done=(SESSION.done||0)+1;
+  pendAdd(c);
   if(maybeSpell(SESSION,"session"))return;
   renderTop();autoplay();
 }
@@ -1285,7 +1289,22 @@ function escH(s){
 }
 /* 把任意文本安全地塞进 onclick="speak(...)" 里（双引号属性 + JS 双引号字符串） */
 function jsStr(s){return escH(JSON.stringify(String(s==null?"":s)))}
-function spellSrc(){return SPELL?(SPELL.from==="learn"?LEARN:SESSION):null}
+/* 待拼写的词（存 DB，跨会话保留）。
+   以前每轮会话各自记 done，复习几个词退出再进来，前面几个词的拼写就丢了；
+   现在统一进这个池子：满 10 个拼一轮，会话结束把剩下的拼完，答过或跳过才移出。 */
+function pendList(){if(!Array.isArray(DB.spellPend))DB.spellPend=[];return DB.spellPend}
+function pendWord(k){const s=String(k);const i=s.indexOf("/");return i<0?s:s.slice(i+1)}
+function pendAdd(c){
+  if(!c||!c.w)return;
+  const p=pendList(),k=keyOf(c);
+  if(p.indexOf(k)<0){p.push(k);save()}
+}
+function pendDrop(keys){
+  const p=pendList();let hit=false;
+  (keys||[]).forEach(function(k){const i=p.indexOf(k);if(i>=0){p.splice(i,1);hit=true}});
+  if(hit)save();
+}
+function pendCards(keys){return keys.map(function(k){return cardOf(pendWord(k))})}
 function spellStat(c,ok){
   DB.spell=DB.spell||{};
   const s=DB.spell[c.w]||{ok:0,bad:0,last:""};
@@ -1296,9 +1315,9 @@ function spellBad(c){
   const r=DB.words[keyOf(c)];
   if(r){const t=addDays(1);if(dayNum(r.due)>dayNum(t))r.due=t;save()}
 }
-function spellStart(cards,from){
-  if(!cards||!cards.length)return;
-  SPELL={queue:cards.slice(),idx:0,phase:"ask",buf:"",from:from,right:0,wrong:0,last:null};
+function spellStart(keys,from){
+  if(!keys||!keys.length)return;
+  SPELL={queue:pendCards(keys),keys:keys.slice(),idx:0,phase:"ask",buf:"",from:from,right:0,wrong:0,last:null};
   renderTop();
   setTimeout(function(){const el=document.getElementById("spin");if(el)el.focus()},80);
 }
@@ -1314,6 +1333,7 @@ function spellCheck(){
   const ok=String(SPELL.buf||"").trim().toLowerCase()===String(c.w).toLowerCase();
   SPELL.last=ok;spellStat(c,ok);
   if(ok)SPELL.right++;else{SPELL.wrong++;spellBad(c)}
+  if(SPELL.keys&&SPELL.keys[SPELL.idx])pendDrop([SPELL.keys[SPELL.idx]]);
   SPELL.phase=ok?"right":"wrong";
   renderTop();
   setTimeout(function(){const el=document.getElementById("spin2");if(el)el.focus()},80);
@@ -1325,19 +1345,20 @@ function spellNext(){
   setTimeout(function(){const el=document.getElementById("spin");if(el)el.focus()},80);
 }
 function spellEnd(skipped){
-  const src=spellSrc();
-  if(src)src.done=0;
   const a=SPELL?SPELL.right:0,b=SPELL?SPELL.wrong:0;
+  if(skipped&&SPELL&&SPELL.keys)pendDrop(SPELL.keys.slice(SPELL.idx));
   SPELL=null;
   if(skipped&&a+b>0)showToast("拼写这轮先记下","拼对 "+a+" · 拼错 "+b);
   renderTop();
 }
-/* 学完/复习完满 10 个词就开拼写；会话结束时剩下的几个也拼一遍 */
+/* 待拼池满 10 个，或这一轮学习/复习结束：开拼写训练。
+   池子存在 DB.spellPend，中途退出再进来，前面练过的词也会一起拼。 */
 function maybeSpell(src,from){
-  const done=src.done||0;
-  if(!(done>=10||(src.idx>=src.queue.length&&done>0)))return false;
-  const n=Math.min(done,src.idx);
-  spellStart(src.queue.slice(src.idx-n,src.idx),from);
+  const pend=pendList();
+  if(!pend.length)return false;
+  const end=!!(src&&src.idx>=src.queue.length);
+  if(pend.length<10&&!end)return false;
+  spellStart(end?pend.slice():pend.slice(0,10),from);
   return true;
 }
 /* ================= 词素切分：拼写训练的辅助 =================
@@ -1976,7 +1997,7 @@ function exportData(){
 }
 function resetReview(){
   if(!confirm("清空所有复习进度？你写的引申文字会保留。"))return;
-  DB.words={};save();render();
+  DB.words={};DB.spellPend=[];save();render();
 }
 /* 从另一台设备导出的备份里合并回来。
    规则：同一个词取「学得更靠前」的那份；已有你自己写的引申不会被盖掉；
@@ -2010,6 +2031,7 @@ function restoreBackup(inp){
     });
     if(Array.isArray(d.listens)&&d.listens.length)DB.listens=(DB.listens||[]).concat(d.listens);
     if(d.imports&&d.imports.length&&!DB.imports)DB.imports=d.imports;
+    if(Array.isArray(d.spellPend)){const p=pendList();d.spellPend.forEach(function(k){if(p.indexOf(k)<0)p.push(k)})}
     save();invalidate();render();
     alert("合并完成：新增 "+add+" 条，更新 "+upd+" 条。\n本机现在共 "+Object.keys(DB.words).length+" 条复习记录。");
   };
