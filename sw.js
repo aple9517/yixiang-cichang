@@ -5,7 +5,7 @@
         否则旧文件会一直留在缓存里，听上去就像“没更新”。 */
 /* 外壳版本可以单独升；音频缓存名必须与 index.html 的 AUDIO_CACHE 保持一致，
    不要跟着外壳一起改，否则用户已经下好的 46MB 音频会被整批清掉。 */
-const APP = "siyi-app-v9";
+const APP = "siyi-app-v10";
 const AUDIO = "siyi-audio-v5";
 const DICT = "siyi-dict-v1";
 const CORE = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-180.png"];

@@ -599,7 +599,7 @@ function rate(x,grade){
 /* ================= 六、语音：只用预生成的神经语音 ================= */
 /* 构建号：用来确认浏览器里跑的是不是最新这一份页面。
    旧页面被浏览器缓存住时，界面看着差不多，但声音还是老代码里的系统语音。 */
-const BUILD="v2.1.0 · 2026-12-17";
+const BUILD="v2.1.1 · 2026-12-17";
 /* 离线音频缓存名，必须和 sw.js 里的 AUDIO 完全一致 */
 const AUDIO_CACHE="siyi-audio-v5";
 let AUD=null,AUDINFO=null;
@@ -2936,7 +2936,7 @@ function viewReader(){
     <div class="rdprog"><i style="width:${pct}%"></i></div>
     <div class="rdpage" style="--rfs:${p.font}px">
       ${n>1?`<div class="rdcht">${escH(c.t||("第 "+(ch+1)+" 章"))}</div>`:""}
-      <div id="rbody">${paras||'<p class="muted">（这一章没有文字）</p>'}</div>
+      <div id="rbody" onclick="readerTap(event)">${paras||'<p class="muted">（这一章没有文字）</p>'}</div>
       <div class="rdend">
         <button onclick="readerStep(-1)" ${ch<=0?"disabled":""}>上一章</button>
         <button class="primary" onclick="readerStep(1)" ${ch>=n-1?"disabled":""}>下一章</button>
@@ -3008,20 +3008,31 @@ function readerPrefsSheet(){
 }
 /* 点词：用 caret 定位（不包裹 span，长文渲染快、长按选中也不受影响） */
 function readerTap(ev){
+  ev=ev||window.event||{};
+  /* 多数手机单击不会产生选区；有的浏览器会自动划词，先清掉，避免挡住查词 */
   try{
     const sel=window.getSelection&&window.getSelection();
-    if(sel&&String(sel).length>0)return;
+    if(sel&&sel.rangeCount&&!sel.isCollapsed){try{sel.removeAllRanges()}catch(e){}}
   }catch(e){}
+  let x=ev.clientX,y=ev.clientY;
+  if((x==null||y==null)&&ev.changedTouches&&ev.changedTouches[0]){x=ev.changedTouches[0].clientX;y=ev.changedTouches[0].clientY}
+  if(x==null||y==null||isNaN(x)||isNaN(y))return;
   let node=null,off=0;
   try{
     if(document.caretRangeFromPoint){
-      const r=document.caretRangeFromPoint(ev.clientX,ev.clientY);
-      if(r){node=r.startContainer;off=r.startOffset}
+      const rg=document.caretRangeFromPoint(x,y);
+      if(rg){node=rg.startContainer;off=rg.startOffset}
     }else if(document.caretPositionFromPoint){
-      const p=document.caretPositionFromPoint(ev.clientX,ev.clientY);
+      const p=document.caretPositionFromPoint(x,y);
       if(p){node=p.offsetNode;off=p.offset}
     }
   }catch(e){}
+  if(node&&node.nodeType===1){
+    const kids=node.childNodes||[];
+    let k=kids[Math.max(0,Math.min(kids.length-1,off))];
+    if(k&&k.nodeType===1)k=k.firstChild;
+    if(k&&k.nodeType===3){node=k;off=0}
+  }
   if(!node||node.nodeType!==3)return;
   const bodyEl=document.getElementById("rbody");
   if(!bodyEl||!bodyEl.contains(node))return;
