@@ -2167,6 +2167,8 @@ function localLookup(w){
   return null;
 }
 /* 简单还原词形：studies→study / stopped→stop / making→make / quickly→quick … */
+/* 常见不规则变体 → 原形（made→make、fallen→fall 等），让离线查词也能命中 */
+var IRREG={am:"be",is:"be",are:"be",was:"be",were:"be",been:"be",being:"be",has:"have",had:"have",having:"have",does:"do",did:"do",done:"do",doing:"do",made:"make",said:"say",went:"go",gone:"go",took:"take",taken:"take",came:"come",saw:"see",seen:"see",knew:"know",known:"know",got:"get",gotten:"get",gave:"give",given:"give",found:"find",thought:"think",told:"tell",became:"become",left:"leave",felt:"feel",brought:"bring",began:"begin",begun:"begin",kept:"keep",held:"hold",wrote:"write",written:"write",stood:"stand",heard:"hear",meant:"mean",met:"meet",ran:"run",paid:"pay",sat:"sit",spoke:"speak",spoken:"speak",lay:"lie",led:"lead",grew:"grow",grown:"grow",lost:"lose",fell:"fall",fallen:"fall",sent:"send",built:"build",understood:"understand",drew:"draw",drawn:"draw",broke:"break",broken:"break",spent:"spend",rose:"rise",risen:"rise",drove:"drive",driven:"drive",bought:"buy",wore:"wear",worn:"wear",chose:"choose",chosen:"choose",sought:"seek",threw:"throw",thrown:"throw",caught:"catch",dealt:"deal",won:"win",forgot:"forget",forgotten:"forget",laid:"lay",sold:"sell",fought:"fight",taught:"teach",ate:"eat",eaten:"eat",flew:"fly",flown:"fly",slept:"sleep",drank:"drink",drunk:"drink",struck:"strike",hung:"hang",arose:"arise",arisen:"arise",bore:"bear",borne:"bear",born:"bear",beaten:"beat",bent:"bend",bound:"bind",bit:"bite",bitten:"bite",bled:"bleed",blew:"blow",blown:"blow",bred:"breed",burnt:"burn",dug:"dig",fed:"feed",fled:"flee",forbidden:"forbid",froze:"freeze",frozen:"freeze",hid:"hide",hidden:"hide",knelt:"kneel",lent:"lend",lit:"light",rode:"ride",ridden:"ride",rang:"ring",shook:"shake",shaken:"shake",shone:"shine",shot:"shoot",sang:"sing",sung:"sing",sank:"sink",sunk:"sink",slid:"slide",stole:"steal",stolen:"steal",stuck:"stick",swept:"sweep",swam:"swim",swum:"swim",swung:"swing",tore:"tear",torn:"tear",withdrew:"withdraw",withdrawn:"withdraw",woke:"wake",woken:"wake",wove:"weave",woven:"weave",wound:"wind",children:"child",feet:"foot",teeth:"tooth",men:"man",women:"woman",people:"person",mice:"mouse",geese:"goose",better:"good",best:"good",worse:"bad",worst:"bad"};
 function lemmaCands(w){
   const c=[w];
   const add=function(x){if(x&&x.length>1&&c.indexOf(x)<0)c.push(x)};
@@ -2211,6 +2213,7 @@ function lemmaCands(w){
   if(w.endsWith("ation")&&w.length>6)add(w.slice(0,-5)+"e");
   if(w.endsWith("ion")&&w.length>5)add(w.slice(0,-3));
   if(w.indexOf("-")>=0)w.split("-").forEach(function(p){add(p)});
+  if(IRREG[w])add(IRREG[w]);
   return c;
 }
 function youdaoLookup(q){
@@ -2648,8 +2651,11 @@ async function unzipEpub(buf){
   const base=zipDir(opfPath);
   const tm=opf.match(/<dc:title[^>]*>([\s\S]*?)<\/dc:title>/);
   const am=opf.match(/<dc:creator[^>]*>([\s\S]*?)<\/dc:creator>/);
-  const title=tm?decodeEntities(tm[1]).replace(/\s+/g," ").trim():"";
-  const author=am?decodeEntities(am[1]).replace(/\s+/g," ").trim():"";
+  let title=tm?decodeEntities(tm[1]).replace(/\s+/g," ").trim():"";
+  let author=am?decodeEntities(am[1]).replace(/\s+/g," ").trim():"";
+  /* 书名常被做成文件名样式（TheEconomist.2026.12.12），拆成好读的样子；calibre 不当作作者 */
+  if(/^[A-Za-z0-9._-]+$/.test(title)&&/[._]/.test(title))title=title.replace(/[._]+/g," ").replace(/([a-z])([A-Z])/g,"$1 $2").trim();
+  if(/^(kovid goyal|calibre|unknown)$/i.test(author))author="";
   const items={};
   opf.replace(/<item\b[^>]*>/g,function(tag){
     const id=(tag.match(/\bid="([^"]*)"/)||[])[1]||"";
@@ -2670,10 +2676,17 @@ async function unzipEpub(buf){
     if(it.mt&&!/html|xml/i.test(it.mt))continue;
     let href=it.href.split("#")[0];
     try{href=decodeURIComponent(href)}catch(e){}
+    /* 跳过封面 / 版权页 / 广告页 / 书内目录等附属页（Calibre 制作的杂志 epub 常见） */
+    if(/(^|\/)(cover|titlepage|title-page|copyright|ad[_-]?page|advert|book[_-]?toc|toc|nav|contents)([._-]|$)/i.test(href))continue;
     const html=await z.text(zipJoin(base,href));
     if(!html)continue;
     const r=htmlChapterToText(html);
-    if(r.text&&r.text.length>1)chapters.push({t:r.title||"",x:r.text});
+    if(!r.text)continue;
+    /* 整页只有「• 条目标题」的是章节扉页/文章列表；几乎没字的是封面，都不当成一章 */
+    const blocks=r.text.split(/\n{2,}/).map(function(s){return s.trim()}).filter(Boolean);
+    if(blocks.length&&blocks.every(function(p){return /^•\s/.test(p)}))continue;
+    if(r.text.length<12)continue;
+    chapters.push({t:r.title||"",x:r.text});
   }
   if(!chapters.length)throw new Error("EPUB 里没读到正文");
   chapters.forEach(function(c,i){
